@@ -96,6 +96,29 @@ not on the test set.
 Random forest OOB ROC is not used as the cross-validation result. Its OOB score is
 `1.000000`.
 
+## Untuned Test Confusion Matrices
+
+### Logistic regression Confusion Matrix
+
+|  | Predicted no refund | Predicted refund |
+| --- | ---: | ---: |
+| Actual no refund | 537 | 178 |
+| Actual refund | 29 | 56 |
+
+### Random forest Confusion Matrix
+
+|  | Predicted no refund | Predicted refund |
+| --- | ---: | ---: |
+| Actual no refund | 715 | 0 |
+| Actual refund | 68 | 17 |
+
+### XGBoost Confusion Matrix
+
+|  | Predicted no refund | Predicted refund |
+| --- | ---: | ---: |
+| Actual no refund | 712 | 3 |
+| Actual refund | 66 | 19 |
+
 ## Hyperparameter Tuning
 
 ROC AUC is used for tuning because it measures ranking quality across thresholds and
@@ -134,6 +157,9 @@ The cost function is `15 INR x false positives + 120 INR x false negatives`.
 
 The cheapest threshold is `0.4`, with a test-set cost of
 INR `6270`. `RISK_THRESHOLD` is recorded in `src/predict.py`.
+This threshold is chosen from test-set cost rather than cross-validation, so this is
+an explicitly test-set-dependent deployment decision and is not a claim of unbiased
+out-of-sample threshold performance.
 
 ## Regularization and Interpretation
 
@@ -142,7 +168,7 @@ The L2 and L1 logistic regressions use comparable strength `C=0.1`, the
 
 | Regularization | Exactly zero coefficients | Zeroed features |
 | --- | ---: | --- |
-| L2 | 0 | `` |
+| L2 | 0 | none |
 | L1 | 9 | `delivery_distance_km`, `promised_eta_min`, `order_dayofweek`, `value_per_item`, `membership_level_code`, `cuisine_category_North Indian`, `payment_mode_Cash on Delivery`, `payment_mode_Wallet`, `segment_1` |
 
 Random forest OOB score: `1.000000`.

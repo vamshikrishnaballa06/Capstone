@@ -132,18 +132,29 @@ def train_refund_models() -> dict:
         "XGBoost": untuned_xgb,
     }
     untuned_results = {}
+    untuned_confusion_matrices = {}
     for name, model in untuned.items():
         model.fit(X_train, y_train)
         cv_scores = cross_val_score(
             model, X_train, y_train, cv=cv, scoring="roc_auc", n_jobs=-1
         )
         probability = model.predict_proba(X_test)[:, 1]
+        untuned_prediction = (probability >= 0.5).astype(int)
         untuned_results[name] = {
             "cv_mean": float(cv_scores.mean()),
             "cv_std": float(cv_scores.std()),
             "test_roc_auc": float(roc_auc_score(y_test, probability)),
-            "test_f1": float(f1_score(y_test, (probability >= 0.5).astype(int))),
+            "test_precision": float(
+                precision_score(y_test, untuned_prediction, zero_division=0)
+            ),
+            "test_recall": float(
+                recall_score(y_test, untuned_prediction, zero_division=0)
+            ),
+            "test_f1": float(f1_score(y_test, untuned_prediction, zero_division=0)),
         }
+        untuned_confusion_matrices[name] = confusion_matrix(
+            y_test, untuned_prediction, labels=[0, 1]
+        ).tolist()
 
     best_untuned_name = max(untuned_results, key=lambda name: untuned_results[name]["cv_mean"])
     best_untuned = untuned[best_untuned_name]
@@ -375,12 +386,25 @@ def train_refund_models() -> dict:
         for group in ("Metro", "Tier-2")
     )
     l1_removed_text = ", ".join(f"`{name}`" for name in l1_removed) if l1_removed else "none"
+    untuned_confusion_tables = "\n\n".join(
+        f"""### {name} Confusion Matrix
+
+|  | Predicted no refund | Predicted refund |
+| --- | ---: | ---: |
+| Actual no refund | {matrix[0][0]} | {matrix[0][1]} |
+| Actual refund | {matrix[1][0]} | {matrix[1][1]} |"""
+        for name, matrix in untuned_confusion_matrices.items()
+    )
 
     report_path = ROOT / "docs" / "modelling_report.md"
     existing = report_path.read_text(encoding="utf-8")
     if "## Hyperparameter Tuning" in existing:
         existing = existing.split("## Hyperparameter Tuning", 1)[0].rstrip()
     extension = f"""
+
+## Untuned Test Confusion Matrices
+
+{untuned_confusion_tables}
 
 ## Hyperparameter Tuning
 
@@ -417,6 +441,9 @@ The cost function is `15 INR x false positives + 120 INR x false negatives`.
 
 The cheapest threshold is `{cheapest_threshold:.1f}`, with a test-set cost of
 INR `{cheapest["cost_inr"]}`. `RISK_THRESHOLD` is recorded in `src/predict.py`.
+This threshold is chosen from test-set cost rather than cross-validation, so this is
+an explicitly test-set-dependent deployment decision and is not a claim of unbiased
+out-of-sample threshold performance.
 
 ## Regularization and Interpretation
 
@@ -425,7 +452,7 @@ The L2 and L1 logistic regressions use comparable strength `C=0.1`, the
 
 | Regularization | Exactly zero coefficients | Zeroed features |
 | --- | ---: | --- |
-| L2 | {l2_zero_count} | `{", ".join([]) if l2_zero_count == 0 else "none reported"}` |
+| L2 | {l2_zero_count} | none |
 | L1 | {l1_zero_count} | {l1_removed_text} |
 
 Random forest OOB score: `{rf_for_interpretation.oob_score:.6f}`.
@@ -487,6 +514,7 @@ representative Tier-2 test sample.
         "train_class_counts": y_train.value_counts().sort_index().to_dict(),
         "test_class_counts": y_test.value_counts().sort_index().to_dict(),
         "untuned_results": untuned_results,
+        "untuned_confusion_matrices": untuned_confusion_matrices,
         "best_untuned": best_untuned_name,
         "rf_tuning": tuned_names["Random forest"],
         "xgb_tuning": tuned_names["XGBoost"],

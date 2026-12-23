@@ -2,11 +2,12 @@ from pathlib import Path
 
 import joblib
 import pandas as pd
+import json
 from sklearn.model_selection import train_test_split
 
 from src.segments import build_customer_table, build_segments
 from src.train import prepare_modelling_data
-from src.predict import load_model, predict_one, predict_batch
+from src.predict import RISK_THRESHOLD, load_model, predict_one, predict_batch
 
 
 def test_customer_table_has_one_row_per_customer():
@@ -86,3 +87,13 @@ def test_predict_one_and_batch(tmp_path):
     assert len(result) == 1
     assert "refund_probability" in result.columns
     assert output_path.exists()
+
+
+def test_model_registry_threshold_and_loaders():
+    assert load_model("v1") is not None
+    assert load_model("v2") is not None
+
+    with open("models/refund_metrics.json", "r", encoding="utf-8") as handle:
+        metrics = json.load(handle)
+    cheapest = min(metrics["threshold_table"], key=lambda row: row["cost_inr"])
+    assert RISK_THRESHOLD == cheapest["threshold"]

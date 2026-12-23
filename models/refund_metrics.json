@@ -15,20 +15,58 @@
       "cv_mean": 0.7635051368897069,
       "cv_std": 0.021251935354901285,
       "test_roc_auc": 0.7935664335664335,
+      "test_precision": 0.23931623931623933,
+      "test_recall": 0.6588235294117647,
       "test_f1": 0.3510971786833856
     },
     "Random forest": {
       "cv_mean": 0.7445530919475652,
       "cv_std": 0.022972306608194697,
       "test_roc_auc": 0.7540353763883175,
+      "test_precision": 1.0,
+      "test_recall": 0.2,
       "test_f1": 0.3333333333333333
     },
     "XGBoost": {
       "cv_mean": 0.7330663163381932,
       "cv_std": 0.010313381636852356,
       "test_roc_auc": 0.7318140682846566,
+      "test_precision": 0.8636363636363636,
+      "test_recall": 0.2235294117647059,
       "test_f1": 0.35514018691588783
     }
+  },
+  "untuned_confusion_matrices": {
+    "Logistic regression": [
+      [
+        537,
+        178
+      ],
+      [
+        29,
+        56
+      ]
+    ],
+    "Random forest": [
+      [
+        715,
+        0
+      ],
+      [
+        68,
+        17
+      ]
+    ],
+    "XGBoost": [
+      [
+        712,
+        3
+      ],
+      [
+        66,
+        19
+      ]
+    ]
   },
   "best_untuned": "Logistic regression",
   "rf_tuning": {
