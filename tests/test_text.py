@@ -5,6 +5,8 @@ import joblib
 import json
 from pathlib import Path
 import torch
+import pandas as pd
+import re
 
 
 def test_clean_text_removes_required_patterns():
@@ -65,4 +67,21 @@ def test_ticket_classifier_artifacts_and_routing():
         "refund_status",
         "wrong_or_missing_item",
     }
+    assert 0.0 <= confidence <= 1.0
+
+
+def test_cleaning_all_tickets_and_exact_acceptance_routing():
+    tickets = pd.read_csv("data/raw/tickets.csv")
+    cleaned = tickets["ticket_text"].map(clean_text)
+    assert len(cleaned) == 900
+    assert not cleaned.str.contains(
+        r"https?://|[@#]|ORD\d{6}|[^a-z\s]|\d",
+        regex=True,
+        case=False,
+    ).any()
+
+    category, confidence = classify_ticket(
+        "my order has not arrived and it is late"
+    )
+    assert category == "late_delivery"
     assert 0.0 <= confidence <= 1.0

@@ -240,6 +240,10 @@ def train_ticket_classifiers(
         test_logits = mlp(test_embeddings)
         mlp_probability = torch.softmax(test_logits, dim=1)
         mlp_prediction = torch.argmax(test_logits, dim=1).numpy()
+        test_targets = torch.tensor(y[test_index], dtype=torch.long)
+        mlp_test_loss = float(
+            criterion(test_logits, test_targets).detach().item()
+        )
 
     mlp_metrics = _classification_metrics(
         y[test_index], mlp_prediction, labels
@@ -418,6 +422,14 @@ Architecture: `384 -> 128 -> 6` with ReLU, dropout `0.2`, raw-logit
 `nn.CrossEntropyLoss`, Adam learning rate `0.001`, weight decay `0.0001`,
 and `150` epochs. Dropout and weight decay reduce overfitting by regularizing
 the hidden representation and discouraging large weights.
+Evaluation used `mlp.eval()` and `torch.no_grad()`; test loss and predictions
+were produced without parameter updates.
+
+Training loss fell from `{loss_history[0][1]:.6f}` at epoch 10 to
+`{loss_history[-1][1]:.6f}` at epoch 150, while test loss was
+`{mlp_test_loss:.6f}`. The steadily decreasing training loss and the test
+loss are close enough to indicate useful fitting, with no strong evidence of
+severe overfitting in this small, balanced test set.
 
 ### Training Loss
 
@@ -471,6 +483,7 @@ is selected for the Part E tool and Part F `/triage` route.
         "labels": labels,
         "tfidf": tfidf_metrics,
         "mlp": mlp_metrics,
+        "mlp_test_loss": mlp_test_loss,
         "chosen": chosen,
         "tfidf_errors": tfidf_errors,
         "mlp_errors": mlp_errors,

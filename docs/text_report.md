@@ -129,6 +129,14 @@ Architecture: `384 -> 128 -> 6` with ReLU, dropout `0.2`, raw-logit
 `nn.CrossEntropyLoss`, Adam learning rate `0.001`, weight decay `0.0001`,
 and `150` epochs. Dropout and weight decay reduce overfitting by regularizing
 the hidden representation and discouraging large weights.
+Evaluation used `mlp.eval()` and `torch.no_grad()`; test loss and predictions
+were produced without parameter updates.
+
+Training loss fell from `1.691134` at epoch 10 to
+`0.113283` at epoch 150, while test loss was
+`0.106004`. The steadily decreasing training loss and the test
+loss are close enough to indicate useful fitting, with no strong evidence of
+severe overfitting in this small, balanced test set.
 
 ### Training Loss
 
