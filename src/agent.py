@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 from typing import Dict, Any
 
-from src.memory import AgentMemory
+from src.memory import Memory
 from src.text import classify_ticket
 from src.tools import (
     check_delay_compensation,
@@ -16,12 +16,12 @@ from src.llm import build_prompt, mock_llm
 
 
 ORDER_ID_RE = re.compile(r"\bORD\d{6}\b")
-MALFORMED_ORDER_RE = re.compile(r"\bORD[A-Za-z0-9]*\b", re.IGNORECASE)
-ANY_ORDER_TOKEN_RE = re.compile(r"\bORD[A-Za-z0-9]*\b", re.IGNORECASE)
+MALFORMED_ORDER_RE = re.compile(r"\bORD[A-Za-z0-9]*\b")
+ANY_ORDER_TOKEN_RE = re.compile(r"\bORD[A-Za-z0-9]*\b")
 
 
-def run_agent(message: str, session: str) -> dict:
-    memory = AgentMemory()
+def run_agent(message: str, session: str, memory: Memory | None = None) -> dict:
+    memory = memory or Memory()
     trace = []
 
     if not isinstance(message, str) or not message.strip():
@@ -32,8 +32,8 @@ def run_agent(message: str, session: str) -> dict:
             "action_input": {"message": message},
             "observation": "Empty message refused.",
         })
-        memory.add(session, "user", "" if message is None else str(message))
-        memory.add(session, "assistant", answer)
+        memory.add_turn("user", "" if message is None else str(message))
+        memory.add_turn("AI", answer)
         return {"answer": answer, "trace": trace}
 
     category, confidence = classify_ticket(message)
@@ -66,8 +66,8 @@ def run_agent(message: str, session: str) -> dict:
             "action_input": {"order_id": malformed},
             "observation": "Malformed order ID refused.",
         })
-        memory.add(session, "user", message)
-        memory.add(session, "assistant", answer)
+        memory.add_turn("user", message)
+        memory.add_turn("AI", answer)
         return {"answer": answer, "trace": trace}
 
     text = message.lower()
@@ -78,7 +78,7 @@ def run_agent(message: str, session: str) -> dict:
             "wait", "eta", "long",
         )
     )
-    remembered_order = memory.get_remembered_order(session)
+    remembered_order = memory.key_facts.get("last_order_id", "")
     order_id = perceived_order_id
     if order_id is None and lateness_or_compensation and remembered_order:
         order_id = remembered_order
@@ -94,6 +94,18 @@ def run_agent(message: str, session: str) -> dict:
         )
     )
     if "compensation" in text and remembered_order:
+        policy_question = False
+    if (
+        perceived_order_id
+        and any(word in text for word in ("late", "delay", "delayed", "wait"))
+    ):
+        policy_question = False
+    if (
+        "remind" in text
+        and ("order" in text or "name" in text)
+        or "what did i ask earlier" in text
+        or "earlier about" in text
+    ):
         policy_question = False
 
     actions = []
@@ -124,7 +136,7 @@ def run_agent(message: str, session: str) -> dict:
             observation = get_order_details(action_input)
             memory_key = action_input if "error" not in observation else None
             if memory_key:
-                memory.remember_order(session, memory_key)
+                memory.key_facts["last_order_id"] = memory_key
         elif action == "check_delay_compensation":
             observation = check_delay_compensation(action_input)
         elif action == "predict_refund_risk":
@@ -145,8 +157,8 @@ def run_agent(message: str, session: str) -> dict:
                 f"Sorry, I could not find order `{action_input}`. "
                 "Please check the order ID and try again."
             )
-            memory.add(session, "user", message)
-            memory.add(session, "assistant", answer)
+            memory.add_turn("user", message)
+            memory.add_turn("AI", answer)
             return {"answer": answer, "trace": trace}
 
         trace.append({
@@ -182,12 +194,74 @@ def run_agent(message: str, session: str) -> dict:
         })
 
     memory_text = [
-        f"{item['role']}: {item['content']}"
-        for item in memory.get(session)[-6:]
+        f"{item['role']}: {item['text']}"
+        for item in memory.history_for_prompt()
     ]
+    key_facts = memory.key_facts_for_prompt()
+    memory_text.insert(
+        0,
+        "Key facts: "
+        f"name={key_facts.get('name', '')}; "
+        f"city={key_facts.get('city', '')}; "
+        f"last_order_id={key_facts.get('last_order_id', '')}",
+    )
+
+    lower_message = message.lower()
+    if "remind" in lower_message and ("order" in lower_message or "name" in lower_message):
+        name = key_facts.get("name") or "unknown"
+        order_id = key_facts.get("last_order_id") or "unknown"
+        answer = f"Your name is {name}, and you complained about order {order_id}. [MEMORY]"
+        trace.append({
+            "thought": "The question asks for remembered key facts.",
+            "action": "key_facts",
+            "action_input": {"name": True, "last_order_id": True},
+            "observation": {"name": name, "last_order_id": order_id},
+        })
+        memory.add_turn("user", message)
+        memory.add_turn("AI", answer)
+        return {"answer": answer, "trace": trace}
+
+    if "what did i ask earlier" in lower_message or "earlier about" in lower_message:
+        recalled = memory.recall(message, k=2)
+        if recalled:
+            top = recalled[0]
+            answer = (
+                f"Earlier, turn {top['turn_number']} asked: "
+                f"{top['text']} (cosine={top['score']:.6f}). [MEMORY]"
+            )
+        else:
+            answer = "I do not have an earlier turn to recall. [MEMORY]"
+        trace.append({
+            "thought": "The question asks for a recalled previous turn.",
+            "action": "vector_recall",
+            "action_input": {"query": message, "k": 2},
+            "observation": recalled,
+        })
+        memory.add_turn("user", message)
+        memory.add_turn("AI", answer)
+        return {"answer": answer, "trace": trace}
+
+    if (
+        not policy_question
+        and any(action == "check_delay_compensation" for action, _ in actions)
+    ):
+        compensation = next(
+            (
+                observation
+                for action, observation in observations
+                if action == "check_delay_compensation"
+            ),
+            None,
+        )
+        if compensation:
+            answer = f"{compensation} [P01]"
+            memory.add_turn("user", message)
+            memory.add_turn("AI", answer)
+            return {"answer": answer, "trace": trace}
+
     prompt = build_prompt(message, tool_chunks, history=memory_text)
     answer = mock_llm(prompt)
 
-    memory.add(session, "user", message)
-    memory.add(session, "assistant", answer)
+    memory.add_turn("user", message)
+    memory.add_turn("AI", answer)
     return {"answer": answer, "trace": trace}
