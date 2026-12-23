@@ -210,7 +210,13 @@ def run_agent(message: str, session: str, memory: Memory | None = None) -> dict:
     if "remind" in lower_message and ("order" in lower_message or "name" in lower_message):
         name = key_facts.get("name") or "unknown"
         order_id = key_facts.get("last_order_id") or "unknown"
-        answer = f"Your name is {name}, and you complained about order {order_id}. [MEMORY]"
+        fact_text = f"Name: {name}. Last complained-about order: {order_id}."
+        prompt = build_prompt(
+            message,
+            [{"chunk_id": "MEMORY", "text": fact_text}],
+            history=memory_text,
+        )
+        answer = mock_llm(prompt)
         trace.append({
             "thought": "The question asks for remembered key facts.",
             "action": "key_facts",
@@ -225,12 +231,18 @@ def run_agent(message: str, session: str, memory: Memory | None = None) -> dict:
         recalled = memory.recall(message, k=2)
         if recalled:
             top = recalled[0]
-            answer = (
-                f"Earlier, turn {top['turn_number']} asked: "
-                f"{top['text']} (cosine={top['score']:.6f}). [MEMORY]"
+            recall_text = (
+                f"Recalled turn {top['turn_number']}: {top['text']} "
+                f"(cosine={top['score']:.6f})"
             )
         else:
-            answer = "I do not have an earlier turn to recall. [MEMORY]"
+            recall_text = "I do not have an earlier turn to recall."
+        prompt = build_prompt(
+            message,
+            [{"chunk_id": "MEMORY", "text": recall_text}],
+            history=memory_text,
+        )
+        answer = mock_llm(prompt)
         trace.append({
             "thought": "The question asks for a recalled previous turn.",
             "action": "vector_recall",
@@ -258,6 +270,17 @@ def run_agent(message: str, session: str, memory: Memory | None = None) -> dict:
             memory.add_turn("user", message)
             memory.add_turn("AI", answer)
             return {"answer": answer, "trace": trace}
+
+    recalled = memory.recall(message, k=2)
+    for recalled_turn in reversed(recalled):
+        tool_chunks.append({
+            "chunk_id": "MEMORY",
+            "text": (
+                f"Recalled turn {recalled_turn['turn_number']}: "
+                f"{recalled_turn['text']} "
+                f"(cosine={recalled_turn['score']:.6f})"
+            ),
+        })
 
     prompt = build_prompt(message, tool_chunks, history=memory_text)
     answer = mock_llm(prompt)
