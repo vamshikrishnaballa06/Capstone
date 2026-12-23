@@ -1,11 +1,16 @@
 """Ticket text cleaning and preprocessing for Part C."""
 
 import re
+import math
 from pathlib import Path
 
 import pandas as pd
 from nltk.stem import SnowballStemmer
-from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+from sklearn.feature_extraction.text import (
+    CountVectorizer,
+    ENGLISH_STOP_WORDS,
+    TfidfVectorizer,
+)
 
 
 _STEMMER = SnowballStemmer("english")
@@ -48,6 +53,43 @@ def preprocess(s: str) -> str:
     )
 
 
+def build_bow_tfidf(
+    tickets_path: str | Path = "data/raw/tickets.csv",
+) -> tuple[list[str], object, object, object]:
+    """Build preprocessed corpus matrices and return corpus plus vectorizers."""
+    tickets = pd.read_csv(tickets_path)
+    corpus = tickets["ticket_text"].map(preprocess).tolist()
+    count_vectorizer = CountVectorizer()
+    bow_matrix = count_vectorizer.fit_transform(corpus)
+    tfidf_vectorizer = TfidfVectorizer()
+    tfidf_matrix = tfidf_vectorizer.fit_transform(corpus)
+    return corpus, count_vectorizer, bow_matrix, tfidf_matrix
+
+
+def tfidf_manual(corpus: list[str], doc_index: int, term: str) -> float:
+    """Compute plain TF-IDF manually using natural-log IDF."""
+    if doc_index < 0 or doc_index >= len(corpus):
+        raise IndexError("doc_index is outside the corpus")
+
+    document_terms = corpus[doc_index].split()
+    if not document_terms:
+        return 0.0
+
+    term = str(term).lower()
+    term_frequency = document_terms.count(term) / len(document_terms)
+    documents_containing_term = sum(
+        1 for document in corpus
+        if term in document.lower().split()
+    )
+    if documents_containing_term == 0:
+        return 0.0
+
+    inverse_document_frequency = math.log(
+        len(corpus) / documents_containing_term
+    )
+    return term_frequency * inverse_document_frequency
+
+
 def build_text_report(
     tickets_path: str | Path = "data/raw/tickets.csv",
     report_path: str | Path = "docs/text_report.md",
@@ -72,6 +114,48 @@ def build_text_report(
     comparison_table = "\n".join(
         f"| `{word}` | `{stem}` | `{lemma}` |"
         for word, stem, lemma in stem_comparison
+    )
+    corpus, count_vectorizer, bow_matrix, tfidf_matrix = build_bow_tfidf(
+        tickets_path
+    )
+    vocab_size = len(count_vectorizer.vocabulary_)
+    bow_zero_percent = (
+        100.0 * (1.0 - bow_matrix.nnz / (bow_matrix.shape[0] * bow_matrix.shape[1]))
+    )
+    tfidf_zero_percent = (
+        100.0 * (1.0 - tfidf_matrix.nnz / (tfidf_matrix.shape[0] * tfidf_matrix.shape[1]))
+    )
+
+    chosen_ticket_id = "T0545"
+    chosen_row = tickets.loc[tickets["ticket_id"] == chosen_ticket_id].iloc[0]
+    chosen_doc_index = int(tickets.index[tickets["ticket_id"] == chosen_ticket_id][0])
+    chosen_term = "refund"
+    chosen_terms = corpus[chosen_doc_index].split()
+    term_count = chosen_terms.count(chosen_term)
+    documents_containing_term = sum(
+        1 for document in corpus
+        if chosen_term in document.split()
+    )
+    manual_tfidf = tfidf_manual(corpus, chosen_doc_index, chosen_term)
+    manual_tf = term_count / len(chosen_terms)
+    manual_idf = math.log(len(corpus) / documents_containing_term)
+
+    top_terms = sorted(
+        (
+            (term, tfidf_manual(corpus, chosen_doc_index, term))
+            for term in set(chosen_terms)
+        ),
+        key=lambda item: (-item[1], item[0]),
+    )[:5]
+    top_terms_table = "\n".join(
+        f"| `{term}` | {score:.6f} |"
+        for term, score in top_terms
+    )
+
+    class_counts = tickets["category"].value_counts().sort_index()
+    class_count_table = "\n".join(
+        f"| `{category}` | {count} |"
+        for category, count in class_counts.items()
     )
     example_table = "\n".join(
         f"| {row.ticket_id} | {row.ticket_text} | `{row.cleaned_text}` | "
@@ -114,6 +198,45 @@ shared routing terms despite being slightly more aggressive than a dictionary le
 The three corpus words therefore demonstrate that stemming and lemmatization can
 produce different forms: Snowball returns `circl`, `deliv`, and `receiv`, while
 lemmas remain the dictionary bases `circle`, `deliver`, and `receive`.
+
+## Bag-of-Words and TF-IDF
+
+- Vocabulary size: `{vocab_size}`
+- Bag-of-Words shape: `({bow_matrix.shape[0]}, {bow_matrix.shape[1]})`
+- Bag-of-Words zero cells: `{bow_zero_percent:.2f}%`
+- TF-IDF shape: `({tfidf_matrix.shape[0]}, {tfidf_matrix.shape[1]})`
+- TF-IDF zero cells: `{tfidf_zero_percent:.2f}%`
+
+## Manual TF-IDF Example
+
+Chosen ticket: `{chosen_ticket_id}`, with original category `refund_status`.
+Chosen term: `refund`.
+
+Preprocessed document:
+
+`{corpus[chosen_doc_index]}`
+
+Arithmetic:
+
+- Term count in document: `{term_count}`
+- Total terms in document: `{len(chosen_terms)}`
+- Term frequency: `{term_count} / {len(chosen_terms)} = {manual_tf:.6f}`
+- Total documents: `{len(corpus)}`
+- Documents containing `refund`: `{documents_containing_term}`
+- Inverse document frequency: `log({len(corpus)} / {documents_containing_term}) = {manual_idf:.6f}`
+- Manual TF-IDF: `{manual_tf:.6f} x {manual_idf:.6f} = {manual_tfidf:.6f}`
+
+### Five Highest Manual TF-IDF Terms
+
+| Term | Manual TF-IDF |
+| --- | ---: |
+{top_terms_table}
+
+## Class Balance
+
+| Category | Ticket count |
+| --- | ---: |
+{class_count_table}
 """
     report_path = Path(report_path)
     report_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,5 @@
 from src.text import clean_text, preprocess
+from src.text import build_bow_tfidf, tfidf_manual
 
 
 def test_clean_text_removes_required_patterns():
@@ -25,3 +26,14 @@ def test_preprocess_removes_stop_words_and_stems():
     assert "partner" in processed
     assert "circl" in processed
     assert "delay" in processed
+
+
+def test_bow_tfidf_shapes_and_manual_score():
+    corpus, count_vectorizer, bow_matrix, tfidf_matrix = build_bow_tfidf()
+    assert len(corpus) == 900
+    assert count_vectorizer.vocabulary_
+    assert bow_matrix.shape == (900, len(count_vectorizer.vocabulary_))
+    assert tfidf_matrix.shape == bow_matrix.shape
+
+    score = tfidf_manual(corpus, 0, "refund")
+    assert score >= 0.0

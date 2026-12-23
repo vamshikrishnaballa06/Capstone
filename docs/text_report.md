@@ -39,3 +39,51 @@ shared routing terms despite being slightly more aggressive than a dictionary le
 The three corpus words therefore demonstrate that stemming and lemmatization can
 produce different forms: Snowball returns `circl`, `deliv`, and `receiv`, while
 lemmas remain the dictionary bases `circle`, `deliver`, and `receive`.
+
+## Bag-of-Words and TF-IDF
+
+- Vocabulary size: `170`
+- Bag-of-Words shape: `(900, 170)`
+- Bag-of-Words zero cells: `96.13%`
+- TF-IDF shape: `(900, 170)`
+- TF-IDF zero cells: `96.13%`
+
+## Manual TF-IDF Example
+
+Chosen ticket: `T0545`, with original category `refund_status`.
+Chosen term: `refund`.
+
+Preprocessed document:
+
+`promis refund come account disappoint`
+
+Arithmetic:
+
+- Term count in document: `1`
+- Total terms in document: `5`
+- Term frequency: `1 / 5 = 0.200000`
+- Total documents: `900`
+- Documents containing `refund`: `129`
+- Inverse document frequency: `log(900 / 129) = 1.942582`
+- Manual TF-IDF: `0.200000 x 1.942582 = 0.388516`
+
+### Five Highest Manual TF-IDF Terms
+
+| Term | Manual TF-IDF |
+| --- | ---: |
+| `come` | 0.716704 |
+| `promis` | 0.562682 |
+| `account` | 0.522548 |
+| `disappoint` | 0.507943 |
+| `refund` | 0.388516 |
+
+## Class Balance
+
+| Category | Ticket count |
+| --- | ---: |
+| `app_or_account` | 150 |
+| `food_quality` | 150 |
+| `late_delivery` | 150 |
+| `payment_failure` | 150 |
+| `refund_status` | 150 |
+| `wrong_or_missing_item` | 150 |
