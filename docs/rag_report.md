@@ -42,3 +42,55 @@ Example query: `How long does a UPI refund take?`
 | 1 | P02 | 0.716920 |
 | 2 | P12 | 0.427742 |
 | 3 | P01 | 0.407596 |
+
+## Retrieval Evaluation
+
+| Method | hit@1 count | hit@1 percent | hit@3 count | hit@3 percent |
+| --- | ---: | ---: | ---: | ---: |
+| Section chunk + semantic retrieval | 10 / 12 | 83.33% | 11 / 12 | 91.67% |
+| Fixed-size chunk + semantic retrieval | 12 / 12 | 100.00% | 12 / 12 | 100.00% |
+| Keyword baseline | 5 / 12 | 41.67% | 8 / 12 | 66.67% |
+
+The fixed-size hit@1 result uses overlap with the text of the correct policy
+section, exactly as specified for fixed chunks.
+
+### Top-1 Results for 12 Labelled Questions
+
+| Question | Correct | Section top-1 | Fixed top-1 | Keyword top-1 |
+| --- | --- | --- | --- | --- |
+| My food reached after an hour, do I get anything for the wait? | `P01` | `P04` | `F005` | `P04` |
+| How long until the money is back in my bank account after cancelling? | `P02` | `P02` | `F003` | `P05` |
+| They forgot to include my raita | `P03` | `P03` | `F004` | `P01` |
+| The biryani was stone cold and soggy when it arrived | `P04` | `P04` | `F005` | `P04` |
+| Amount debited from my UPI but the order did not go through | `P05` | `P05` | `F006` | `P02` |
+| Can I pay by cash for a 3000 rupee order? | `P06` | `P06` | `F008` | `P01` |
+| I changed my mind right after placing the order, any charge? | `P07` | `P07` | `F009` | `P07` |
+| Can I use two coupons together? | `P08` | `P08` | `F010` | `P01` |
+| I got a new SIM and need to update my registered number | `P09` | `P09` | `F011` | `P09` |
+| The app freezes whenever I open the cart | `P10` | `P10` | `F013` | `P10` |
+| Do Gold members pay delivery fee on small orders? | `P11` | `P11` | `F008` | `P11` |
+| Nobody solved my issue for three days, who do I talk to? | `P12` | `P03` | `F015` | `P02` |
+
+### Vocabulary Gaps and Semantic Failures
+
+- **Q1, food wait vs P01:** keyword retrieval drifted to P04; semantic retrieval
+  also conflated food arrival with food quality, missing P01 at top-1.
+- **Q2, cancelling and bank account:** `cancelled` and `money` ranked P05 instead
+  of P02 because the query used refund/return language less directly.
+- **Q3, raita absent:** exact item wording gives a keyword gap for `missing`, while
+  semantic retrieval recognised missing-item intent and selected P03.
+- **Q5, UPI debited:** `debit` and `UPI` paraphrased failed-payment meaning, while
+  the keyword baseline preferred P02; semantic retrieval selected P05.
+- **Q6, 3000 rupee cash:** `cash`/`rupee` did not match the policy phrase
+  `Cash on Delivery`, so the keyword baseline selected P01 while semantics found P06.
+- **Q8, two coupons:** `coupons` differed from policy vocabulary `promo code`,
+  so the keyword baseline selected P01 while semantics found P08.
+- **Q12, unresolved for three days:** semantic retrieval did not rank P12 top-1 and
+  instead returned P03; the long issue-resolution query lacked enough direct wording
+  from P12. The keyword baseline also drifted to P02 due to generic money/refund terms.
+
+### Minimum Retrieval Score
+
+`MIN_SCORE` is `0.27`. It is below the lowest observed correct in-scope top-1
+semantic score (`0.276281`) from the 12 labelled questions, giving a small evidence
+margin while remaining above clearly unrelated low-confidence results.

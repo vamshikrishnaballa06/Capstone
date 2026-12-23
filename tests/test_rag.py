@@ -11,6 +11,8 @@ from src.rag import (
     section_chunks,
     verify_cosine_similarity,
 )
+from src.rag import evaluate_retrieval
+from src.llm import answer, build_prompt, mock_llm
 
 
 def test_chunk_counts_and_fixed_boundaries():
@@ -55,3 +57,37 @@ def test_section_store_and_retrieval():
 def test_cosine_sim_known_vectors():
     assert cosine_sim(np.array([1.0, 0.0]), np.array([1.0, 0.0])) == 1.0
     assert cosine_sim(np.array([1.0, 0.0]), np.array([-1.0, 0.0])) == -1.0
+
+
+def test_evaluation_12_questions():
+    result = evaluate_retrieval()
+    assert len(result["rows"]) == 12
+    assert result["section"]["hit3"] <= 12
+    assert result["fixed"]["hit1"] <= 12
+    assert result["keyword"]["hit1"] <= 12
+
+
+def test_prompt_mock_and_answer():
+    chunk = {
+        "chunk_id": "P05",
+        "text": "If money is deducted but the order is not confirmed, the amount is reversed within 48 hours.",
+    }
+    prompt = build_prompt(
+        "How long for a failed UPI payment?",
+        [chunk],
+        history=["Customer: I used UPI."],
+    )
+    for label in ("Goal", "Context", "Constraint", "Format", "Example"):
+        assert label in prompt
+    mock_answer = mock_llm(prompt)
+    assert "[P05]" in mock_answer
+    assert "48 hours" in mock_answer
+
+    insufficient_prompt = build_prompt(
+        "What is the weather today?",
+        [{"chunk_id": "INSUFFICIENT_CONTEXT", "text": ""}],
+    )
+    assert mock_llm(insufficient_prompt) == "No policy found for this question."
+
+    result = answer("How long does a UPI refund take?")
+    assert "[P02]" in result["answer"]

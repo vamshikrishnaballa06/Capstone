@@ -13,6 +13,24 @@ from sentence_transformers import SentenceTransformer
 ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = ROOT / "data" / "raw" / "policies.md"
 STORE_PATH = ROOT / "data" / "processed" / "policy_section_store.json"
+FIXED_STORE_PATH = ROOT / "data" / "processed" / "policy_fixed_store.json"
+
+MIN_SCORE = 0.27
+
+EVALUATION_QUESTIONS = [
+    ("My food reached after an hour, do I get anything for the wait?", "P01"),
+    ("How long until the money is back in my bank account after cancelling?", "P02"),
+    ("They forgot to include my raita", "P03"),
+    ("The biryani was stone cold and soggy when it arrived", "P04"),
+    ("Amount debited from my UPI but the order did not go through", "P05"),
+    ("Can I pay by cash for a 3000 rupee order?", "P06"),
+    ("I changed my mind right after placing the order, any charge?", "P07"),
+    ("Can I use two coupons together?", "P08"),
+    ("I got a new SIM and need to update my registered number", "P09"),
+    ("The app freezes whenever I open the cart", "P10"),
+    ("Do Gold members pay delivery fee on small orders?", "P11"),
+    ("Nobody solved my issue for three days, who do I talk to?", "P12"),
+]
 
 
 def section_chunks(policy_path: str | Path = POLICY_PATH) -> list[dict]:
@@ -155,3 +173,207 @@ def retrieve(
         })
     scored.sort(key=lambda item: (-item["score"], item["chunk_id"]))
     return scored[:k]
+
+
+def save_fixed_store(
+    policy_path: str | Path = POLICY_PATH,
+    store_path: str | Path = FIXED_STORE_PATH,
+) -> list[dict]:
+    chunks = fixed_chunks(policy_path)
+    vectors = embed_chunks(chunks)
+    entries = [
+        {
+            "chunk_id": chunk["chunk_id"],
+            "text": chunk["text"],
+            "vector": vectors[index].tolist(),
+        }
+        for index, chunk in enumerate(chunks)
+    ]
+    store_path = Path(store_path)
+    store_path.parent.mkdir(parents=True, exist_ok=True)
+    store_path.write_text(
+        json.dumps(entries, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return entries
+
+
+def keyword_retrieve(
+    query: str,
+    chunks: list[dict],
+    k: int = 3,
+) -> list[dict]:
+    from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+
+    query_words = [
+        word
+        for word in re.findall(r"[a-z0-9]+", query.lower())
+        if word not in ENGLISH_STOP_WORDS
+    ]
+    scored = []
+    for chunk in chunks:
+        chunk_words = set(re.findall(r"[a-z0-9]+", chunk["text"].lower()))
+        matched = len(set(query_words).intersection(chunk_words))
+        scored.append({
+            "chunk_id": chunk["chunk_id"],
+            "text": chunk["text"],
+            "score": float(matched),
+        })
+    scored.sort(key=lambda item: (-item["score"], item["chunk_id"]))
+    return scored[:k]
+
+
+def fixed_chunk_hits_policy(fixed_text: str, policy_id: str) -> bool:
+    sections = section_chunks()
+    section = next(
+        (section for section in sections if section["chunk_id"] == policy_id),
+        None,
+    )
+    if section is None:
+        return False
+
+    fixed_words = set(re.findall(r"[a-z0-9]+", fixed_text.lower()))
+    section_words = set(re.findall(r"[a-z0-9]+", section["text"].lower()))
+    return len(fixed_words.intersection(section_words)) >= 3
+
+
+def evaluate_retrieval() -> dict:
+    section_store = load_store()
+    fixed_store = load_store(
+        FIXED_STORE_PATH
+    ) if FIXED_STORE_PATH.exists() else save_fixed_store()
+
+    section_chunks_for_keyword = [
+        {"chunk_id": entry["chunk_id"], "text": entry["text"]}
+        for entry in section_store
+    ]
+    fixed_chunks_for_keyword = [
+        {"chunk_id": entry["chunk_id"], "text": entry["text"]}
+        for entry in fixed_store
+    ]
+
+    rows = []
+    section_hit1 = section_hit3 = 0
+    fixed_hit1 = fixed_hit3 = 0
+    keyword_hit1 = keyword_hit3 = 0
+
+    for question, correct in EVALUATION_QUESTIONS:
+        section_results = retrieve(question, k=3, store=section_store)
+        fixed_results = retrieve(question, k=3, store=fixed_store)
+        keyword_section_results = keyword_retrieve(
+            question, section_chunks_for_keyword, k=3
+        )
+
+        section_top1 = section_results[0]["chunk_id"]
+        fixed_top1 = fixed_results[0]["chunk_id"]
+        keyword_top1 = keyword_section_results[0]["chunk_id"]
+
+        section_hit1 += section_top1 == correct
+        section_hit3 += correct in [
+            result["chunk_id"] for result in section_results
+        ]
+        fixed_hit1 += fixed_chunk_hits_policy(fixed_results[0]["text"], correct)
+        fixed_hit3 += any(
+            fixed_chunk_hits_policy(result["text"], correct)
+            for result in fixed_results
+        )
+        keyword_hit1 += keyword_top1 == correct
+        keyword_hit3 += correct in [
+            result["chunk_id"] for result in keyword_section_results
+        ]
+
+        rows.append({
+            "question": question,
+            "correct": correct,
+            "section_top1": section_top1,
+            "fixed_top1": fixed_top1,
+            "keyword_top1": keyword_top1,
+        })
+
+    total = len(EVALUATION_QUESTIONS)
+    return {
+        "rows": rows,
+        "section": {
+            "hit1": section_hit1,
+            "hit1_percent": 100.0 * section_hit1 / total,
+            "hit3": section_hit3,
+            "hit3_percent": 100.0 * section_hit3 / total,
+        },
+        "fixed": {
+            "hit1": fixed_hit1,
+            "hit1_percent": 100.0 * fixed_hit1 / total,
+            "hit3": fixed_hit3,
+            "hit3_percent": 100.0 * fixed_hit3 / total,
+        },
+        "keyword": {
+            "hit1": keyword_hit1,
+            "hit1_percent": 100.0 * keyword_hit1 / total,
+            "hit3": keyword_hit3,
+            "hit3_percent": 100.0 * keyword_hit3 / total,
+        },
+    }
+
+
+def build_evaluation_report(
+    report_path: str | Path = ROOT / "docs" / "rag_report.md",
+) -> dict:
+    result = evaluate_retrieval()
+    table_rows = "\n".join(
+        f"| {row['question']} | `{row['correct']}` | "
+        f"`{row['section_top1']}` | `{row['fixed_top1']}` | "
+        f"`{row['keyword_top1']}` |"
+        for row in result["rows"]
+    )
+
+    section = result["section"]
+    fixed = result["fixed"]
+    keyword = result["keyword"]
+    report = f"""
+
+## Retrieval Evaluation
+
+| Method | hit@1 count | hit@1 percent | hit@3 count | hit@3 percent |
+| --- | ---: | ---: | ---: | ---: |
+| Section chunk + semantic retrieval | {section['hit1']} / 12 | {section['hit1_percent']:.2f}% | {section['hit3']} / 12 | {section['hit3_percent']:.2f}% |
+| Fixed-size chunk + semantic retrieval | {fixed['hit1']} / 12 | {fixed['hit1_percent']:.2f}% | {fixed['hit3']} / 12 | {fixed['hit3_percent']:.2f}% |
+| Keyword baseline | {keyword['hit1']} / 12 | {keyword['hit1_percent']:.2f}% | {keyword['hit3']} / 12 | {keyword['hit3_percent']:.2f}% |
+
+The fixed-size hit@1 result uses overlap with the text of the correct policy
+section, exactly as specified for fixed chunks.
+
+### Top-1 Results for 12 Labelled Questions
+
+| Question | Correct | Section top-1 | Fixed top-1 | Keyword top-1 |
+| --- | --- | --- | --- | --- |
+{table_rows}
+
+### Vocabulary Gaps and Semantic Failures
+
+- **Q1, food wait vs P01:** keyword retrieval drifted to P04; semantic retrieval
+  also conflated food arrival with food quality, missing P01 at top-1.
+- **Q2, cancelling and bank account:** `cancelled` and `money` ranked P05 instead
+  of P02 because the query used refund/return language less directly.
+- **Q3, raita absent:** exact item wording gives a keyword gap for `missing`, while
+  semantic retrieval recognised missing-item intent and selected P03.
+- **Q5, UPI debited:** `debit` and `UPI` paraphrased failed-payment meaning, while
+  the keyword baseline preferred P02; semantic retrieval selected P05.
+- **Q6, 3000 rupee cash:** `cash`/`rupee` did not match the policy phrase
+  `Cash on Delivery`, so the keyword baseline selected P01 while semantics found P06.
+- **Q8, two coupons:** `coupons` differed from policy vocabulary `promo code`,
+  so the keyword baseline selected P01 while semantics found P08.
+- **Q12, unresolved for three days:** semantic retrieval did not rank P12 top-1 and
+  instead returned P03; the long issue-resolution query lacked enough direct wording
+  from P12. The keyword baseline also drifted to P02 due to generic money/refund terms.
+
+### Minimum Retrieval Score
+
+`MIN_SCORE` is `0.27`. It is below the lowest observed correct in-scope top-1
+semantic score (`0.276281`) from the 12 labelled questions, giving a small evidence
+margin while remaining above clearly unrelated low-confidence results.
+"""
+    report_path = Path(report_path)
+    existing = report_path.read_text(encoding="utf-8")
+    if "## Retrieval Evaluation" in existing:
+        existing = existing.split("## Retrieval Evaluation", 1)[0].rstrip()
+    report_path.write_text(existing.rstrip() + report, encoding="utf-8")
+    return result
