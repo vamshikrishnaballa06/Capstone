@@ -314,10 +314,58 @@ def evaluate_retrieval() -> dict:
     }
 
 
+OUT_OF_SCOPE_QUESTIONS = [
+    "What is the capital of Australia?",
+    "Recommend a good laptop under 60000 rupees",
+    "How do I invest in mutual funds?",
+]
+
+
+def hallucination_audit() -> dict:
+    from src.llm import answer
+
+    rows = []
+    correct_policy_count = 0
+    refused_count = 0
+    for question, correct in EVALUATION_QUESTIONS:
+        result = answer(question)
+        top_chunk = result["chunks"][0]["chunk_id"] if result["chunks"] else None
+        answer_text = result["answer"]
+        correct_policy_count += top_chunk == correct
+        rows.append({
+            "scope": "in",
+            "question": question,
+            "correct": correct,
+            "top_chunk": top_chunk,
+            "top_score": float(result["top_score"]),
+            "answer": answer_text,
+        })
+
+    for question in OUT_OF_SCOPE_QUESTIONS:
+        result = answer(question)
+        refused = result["answer"] == "No policy found for this question."
+        refused_count += refused
+        rows.append({
+            "scope": "out",
+            "question": question,
+            "correct": None,
+            "top_chunk": result["chunks"][0]["chunk_id"] if result["chunks"] else None,
+            "top_score": float(result["top_score"]),
+            "answer": result["answer"],
+        })
+
+    return {
+        "rows": rows,
+        "correct_policy_count": correct_policy_count,
+        "refused_count": refused_count,
+    }
+
+
 def build_evaluation_report(
     report_path: str | Path = ROOT / "docs" / "rag_report.md",
 ) -> dict:
     result = evaluate_retrieval()
+    audit = hallucination_audit()
     table_rows = "\n".join(
         f"| {row['question']} | `{row['correct']}` | "
         f"`{row['section_top1']}` | `{row['fixed_top1']}` | "
@@ -370,6 +418,38 @@ section, exactly as specified for fixed chunks.
 `MIN_SCORE` is `0.27`. It is below the lowest observed correct in-scope top-1
 semantic score (`0.276281`) from the 12 labelled questions, giving a small evidence
 margin while remaining above clearly unrelated low-confidence results.
+
+## Hallucination Check
+
+| Scope | Query | Correct policy | Top-1 chunk | Top-1 score | Answer behavior |
+| --- | --- | --- | --- | ---: | --- |
+{chr(10).join(
+    f"| {('In-scope' if row['scope'] == 'in' else 'Out-of-scope')} | "
+    f"{row['question']} | "
+    f"{('`' + str(row['correct']) + '`' if row['correct'] else 'N/A')} | "
+    f"{('`' + str(row['top_chunk']) + '`' if row['top_chunk'] else 'None')} | "
+    f"{row['top_score']:.6f} | "
+    f"{row['answer']} |"
+    for row in audit["rows"]
+)}
+
+Of the 12 in-scope questions, `{audit['correct_policy_count']}` return the correct
+policy ID as the top retrieved policy chunk. Of the 3 out-of-scope questions,
+`{audit['refused_count']}` are correctly refused.
+
+## RAG versus Fine-Tuning
+
+Retrieval is preferable for a frequently changing care-policy handbook because policy
+text, thresholds and effective timelines can be updated in one source file and immediately
+reindexed. Fine-tuning would require recreating training data and retraining for every
+30-minute, 60-minute, fee, refund-window or eligibility change. Retrieval also preserves
+source-level citations, so care managers can inspect the exact rule rather than relying
+on a model's memorized parameters. It also reduces stale-rule risk and makes rollbacks
+operationally simple. A trained model is better for refund-risk prediction in Part B,
+because probability estimates depend on learned relationships across order and customer
+features rather than a static policy passage. Ticket classification in Part C is also
+better served by a trained text model because it must infer a queue from free-form
+language rather than retrieve a published rule.
 """
     report_path = Path(report_path)
     existing = report_path.read_text(encoding="utf-8")

@@ -11,7 +11,7 @@ from src.rag import (
     section_chunks,
     verify_cosine_similarity,
 )
-from src.rag import evaluate_retrieval
+from src.rag import evaluate_retrieval, hallucination_audit
 from src.llm import answer, build_prompt, mock_llm
 
 
@@ -91,3 +91,10 @@ def test_prompt_mock_and_answer():
 
     result = answer("How long does a UPI refund take?")
     assert "[P02]" in result["answer"]
+
+
+def test_hallucination_audit_counts():
+    audit = hallucination_audit()
+    assert len(audit["rows"]) == 15
+    assert audit["correct_policy_count"] == 10
+    assert audit["refused_count"] == 3
