@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from typing import Dict
+from functools import lru_cache
 
 import joblib
 import pandas as pd
@@ -11,6 +12,21 @@ from src.features import build_features
 
 ROOT = Path(__file__).resolve().parents[1]
 RISK_THRESHOLD = 0.4
+
+
+@lru_cache(maxsize=1)
+def _cleaned_order_stats():
+    cleaned = pd.read_csv(ROOT / "data" / "processed" / "orders_clean.csv")
+    return {
+        "customer_age": cleaned["customer_age"].median(),
+        "restaurant_rating": cleaned["restaurant_rating"].median(),
+        "order_value_q3": cleaned["order_value_inr"].quantile(0.75),
+    }
+
+
+@lru_cache(maxsize=1)
+def _customer_segments():
+    return pd.read_csv(ROOT / "data" / "processed" / "customer_segments.csv")
 
 
 def load_model(version: str = "v2"):
@@ -59,18 +75,15 @@ def _prepare_order_features(order: Dict) -> pd.DataFrame:
                 errors="coerce",
             )
 
-    row["customer_age"] = row["customer_age"].fillna(
-        pd.read_csv(ROOT / "data" / "processed" / "orders_clean.csv")["customer_age"].median()
-    )
-    row["restaurant_rating"] = row["restaurant_rating"].fillna(
-        pd.read_csv(ROOT / "data" / "processed" / "orders_clean.csv")["restaurant_rating"].median()
-    )
+    stats = _cleaned_order_stats()
+    row["customer_age"] = row["customer_age"].fillna(stats["customer_age"])
+    row["restaurant_rating"] = row["restaurant_rating"].fillna(stats["restaurant_rating"])
     row = build_features(row)
 
     mapping_path = ROOT / "data" / "processed" / "customer_segments.csv"
     if "customer_id" not in row:
         raise ValueError("order_dict must include customer_id")
-    mapping = pd.read_csv(mapping_path)
+    mapping = _customer_segments()
     segment_row = mapping.loc[mapping["customer_id"] == str(row.iloc[0]["customer_id"])]
     if segment_row.empty:
         raise ValueError("customer_id not found in customer_segments.csv")
@@ -80,9 +93,9 @@ def _prepare_order_features(order: Dict) -> pd.DataFrame:
     return row
 
 
-def predict_one(order_dict: Dict, version: str = "v2") -> float:
+def predict_one(order_dict: Dict, version: str = "v2", model=None) -> float:
     """Return refund probability for one cleaned order dictionary."""
-    model = load_model(version)
+    model = model or load_model(version)
     row = _prepare_order_features(order_dict)
     if not hasattr(model, "feature_names_in_"):
         raise AttributeError("Loaded model does not expose feature_names_in_")
@@ -101,8 +114,9 @@ def predict_batch(input_csv: str | Path, output_csv: str | Path, version: str = 
     input_path = Path(input_csv)
     output_path = Path(output_csv)
     frame = pd.read_csv(input_path)
+    model = load_model(version)
     probabilities = [
-        predict_one(row.to_dict(), version=version)
+        predict_one(row.to_dict(), version=version, model=model)
         for _, row in frame.iterrows()
     ]
     result = frame.copy()
@@ -113,5 +127,6 @@ def predict_batch(input_csv: str | Path, output_csv: str | Path, version: str = 
         labels=["Low", "Medium", "High"],
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    result["risk_flag"] = result["refund_probability"] >= RISK_THRESHOLD
     result.to_csv(output_path, index=False)
     return result

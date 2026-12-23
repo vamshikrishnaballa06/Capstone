@@ -1,6 +1,8 @@
 from pydantic import ValidationError
+import pandas as pd
 
 from app import app, PredictRiskRequest, TriageRequest, AskRequest
+from src.predict import predict_batch
 
 
 def test_required_routes_exist():
@@ -48,6 +50,20 @@ def test_blank_triage_and_ask_are_rejected():
         assert False, "blank triage text should be rejected"
     except ValidationError:
         pass
+
+
+def test_predict_batch_output_contract(tmp_path):
+    cleaned = pd.read_csv("data/processed/orders_clean.csv").head(10)
+    input_path = tmp_path / "orders.csv"
+    output_path = tmp_path / "predictions.csv"
+    cleaned.to_csv(input_path, index=False)
+
+    result = predict_batch(input_path, output_path)
+    assert len(result) == 10
+    assert "refund_probability" in result.columns
+    assert "risk_flag" in result.columns
+    assert result["risk_flag"].isin([True, False]).all()
+    assert output_path.exists()
 
     try:
         AskRequest.model_validate({"message": "   ", "session_id": "s1"})

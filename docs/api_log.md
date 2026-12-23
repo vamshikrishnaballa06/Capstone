@@ -119,3 +119,18 @@ Response time: `3750.47 ms`.
 ```
 
 Response time: `2.79 ms`.
+
+## Batch versus Real-Time Prediction Benchmark
+
+The benchmark used `data/processed/orders_clean.csv` after warm-up.
+
+| Mode | Calls or rows | Total time | Average or per-order time |
+| --- | ---: | ---: | ---: |
+| Real-time `predict_one` | 100 calls | `14957.800800 ms` average sample total | `149.578008 ms` per call |
+| Batch `predict_batch` | 4000 orders | `266817.036500 ms` | `66.704259 ms` per order |
+
+The one-record API is appropriate for a live agent or care-chat message about
+a named order, where latency and immediate response matter. Batch mode is better
+for a nightly or scheduled list of orders to score proactively, reduce repeated
+setup, and persist probabilities and risk flags to one CSV. The batch is about
+2.24 times faster per order in this run.
