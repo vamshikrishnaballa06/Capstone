@@ -1,0 +1,17 @@
+{
+  "labels": [
+    "app_or_account",
+    "food_quality",
+    "late_delivery",
+    "payment_failure",
+    "refund_status",
+    "wrong_or_missing_item"
+  ],
+  "embedding_model": "all-MiniLM-L6-v2",
+  "embedding_columns": 384,
+  "hidden_dim": 128,
+  "learning_rate": 0.001,
+  "epochs": 150,
+  "weight_decay": 0.0001,
+  "dropout": 0.2
+}

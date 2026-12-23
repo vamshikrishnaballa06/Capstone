@@ -1,0 +1,5 @@
+{
+  "classifier": "Sentence embeddings + PyTorch MLP",
+  "tfidf_macro_f1": 0.9443028284071108,
+  "mlp_macro_f1": 0.9777671216915094
+}

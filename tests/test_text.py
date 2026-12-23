@@ -1,5 +1,10 @@
 from src.text import clean_text, preprocess
 from src.text import build_bow_tfidf, tfidf_manual
+from src.text import classify_ticket, encode_tickets
+import joblib
+import json
+from pathlib import Path
+import torch
 
 
 def test_clean_text_removes_required_patterns():
@@ -37,3 +42,27 @@ def test_bow_tfidf_shapes_and_manual_score():
 
     score = tfidf_manual(corpus, 0, "refund")
     assert score >= 0.0
+
+
+def test_ticket_classifier_artifacts_and_routing():
+    assert Path("models/ticket_tfidf_v1.pkl").exists()
+    assert Path("models/ticket_mlp_v1.pt").exists()
+
+    embeddings = encode_tickets(["the order is late"])
+    assert embeddings.shape[1] == 384
+
+    choice = json.loads(
+        Path("models/ticket_classifier_choice.json").read_text(encoding="utf-8")
+    )
+    assert choice["classifier"] == "Sentence embeddings + PyTorch MLP"
+
+    category, confidence = classify_ticket("my order is late")
+    assert category in {
+        "app_or_account",
+        "food_quality",
+        "late_delivery",
+        "payment_failure",
+        "refund_status",
+        "wrong_or_missing_item",
+    }
+    assert 0.0 <= confidence <= 1.0

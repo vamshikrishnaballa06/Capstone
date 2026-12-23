@@ -2,8 +2,11 @@
 
 import re
 import math
+import json
 from pathlib import Path
 
+import joblib
+import numpy as np
 import pandas as pd
 from nltk.stem import SnowballStemmer
 from sklearn.feature_extraction.text import (
@@ -11,9 +14,21 @@ from sklearn.feature_extraction.text import (
     ENGLISH_STOP_WORDS,
     TfidfVectorizer,
 )
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    classification_report,
+    confusion_matrix,
+    f1_score,
+)
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sentence_transformers import SentenceTransformer
+import torch
+from torch import nn
 
 
 _STEMMER = SnowballStemmer("english")
+ROOT = Path(__file__).resolve().parents[1]
 
 _WEB_ADDRESS_RE = re.compile(r"https?://\S+", flags=re.IGNORECASE)
 _MENTION_RE = re.compile(r"(?<!\w)@[A-Za-z0-9_]+\b")
@@ -66,6 +81,35 @@ def build_bow_tfidf(
     return corpus, count_vectorizer, bow_matrix, tfidf_matrix
 
 
+class TicketMLP(nn.Module):
+    def __init__(self, input_dim: int, hidden_dim: int, output_dim: int):
+        super().__init__()
+        self.network = nn.Sequential(
+            nn.Linear(input_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(p=0.2),
+            nn.Linear(hidden_dim, output_dim),
+        )
+
+    def forward(self, embeddings):
+        return self.network(embeddings)
+
+
+def lightly_clean_text(s: str) -> str:
+    """Clean ticket text for embeddings without stop-word removal or stemming."""
+    return clean_text(s)
+
+
+def encode_tickets(texts: list[str]) -> np.ndarray:
+    model = SentenceTransformer("all-MiniLM-L6-v2")
+    embeddings = model.encode(texts, convert_to_numpy=True, show_progress_bar=False)
+    if embeddings.shape[1] != 384:
+        raise AssertionError(
+            f"Expected 384 embedding columns, got {embeddings.shape[1]}"
+        )
+    return embeddings
+
+
 def tfidf_manual(corpus: list[str], doc_index: int, term: str) -> float:
     """Compute plain TF-IDF manually using natural-log IDF."""
     if doc_index < 0 or doc_index >= len(corpus):
@@ -88,6 +132,350 @@ def tfidf_manual(corpus: list[str], doc_index: int, term: str) -> float:
         len(corpus) / documents_containing_term
     )
     return term_frequency * inverse_document_frequency
+
+
+def _classification_metrics(y_true, y_pred, labels: list[str]) -> dict:
+    report = classification_report(
+        y_true,
+        y_pred,
+        labels=list(range(len(labels))),
+        output_dict=True,
+        zero_division=0,
+    )
+    per_class = {
+        label: {
+            "precision": float(report[str(index)]["precision"]),
+            "recall": float(report[str(index)]["recall"]),
+            "f1": float(report[str(index)]["f1-score"]),
+        }
+        for index, label in enumerate(labels)
+    }
+    return {
+        "per_class": per_class,
+        "macro_f1": float(f1_score(y_true, y_pred, average="macro")),
+        "confusion_matrix": confusion_matrix(
+            y_true, y_pred, labels=list(range(len(labels)))
+        ).tolist(),
+    }
+
+
+def train_ticket_classifiers(
+    tickets_path: str | Path = "data/raw/tickets.csv",
+    report_path: str | Path = "docs/text_report.md",
+) -> dict:
+    """Train TF-IDF and MiniLM MLP classifiers with the same stratified split."""
+    tickets = pd.read_csv(tickets_path)
+    labels = sorted(tickets["category"].unique().tolist())
+    label_to_index = {label: index for index, label in enumerate(labels)}
+    y = tickets["category"].map(label_to_index).to_numpy(dtype=np.int64)
+
+    ticket_index = np.arange(len(tickets))
+    train_index, test_index = train_test_split(
+        ticket_index,
+        test_size=0.20,
+        random_state=42,
+        stratify=y,
+    )
+
+    train_texts = [
+        preprocess(text)
+        for text in tickets.iloc[train_index]["ticket_text"].tolist()
+    ]
+    test_texts = [
+        preprocess(text)
+        for text in tickets.iloc[test_index]["ticket_text"].tolist()
+    ]
+    tfidf_pipeline = Pipeline([
+        ("tfidf", TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True)),
+        ("classifier", LogisticRegression(
+            max_iter=1000,
+            random_state=42,
+        )),
+    ])
+    tfidf_pipeline.fit(train_texts, y[train_index])
+    tfidf_prediction = tfidf_pipeline.predict(test_texts)
+    tfidf_metrics = _classification_metrics(
+        y[test_index], tfidf_prediction, labels
+    )
+
+    lightly_cleaned = [
+        lightly_clean_text(text)
+        for text in tickets["ticket_text"].tolist()
+    ]
+    embeddings = encode_tickets(lightly_cleaned)
+    train_embeddings = torch.tensor(
+        embeddings[train_index], dtype=torch.float32
+    )
+    test_embeddings = torch.tensor(
+        embeddings[test_index], dtype=torch.float32
+    )
+    train_targets = torch.tensor(y[train_index], dtype=torch.long)
+
+    torch.manual_seed(42)
+    np.random.seed(42)
+    mlp = TicketMLP(
+        input_dim=embeddings.shape[1],
+        hidden_dim=128,
+        output_dim=len(labels),
+    )
+    criterion = nn.CrossEntropyLoss()
+    optimizer = torch.optim.Adam(
+        mlp.parameters(),
+        lr=0.001,
+        weight_decay=1e-4,
+    )
+
+    loss_history = []
+    for epoch in range(1, 151):
+        optimizer.zero_grad()
+        logits = mlp(train_embeddings)
+        loss = criterion(logits, train_targets)
+        loss.backward()
+        optimizer.step()
+        if epoch % 10 == 0:
+            loss_history.append((epoch, float(loss.detach().item())))
+
+    mlp.eval()
+    with torch.no_grad():
+        test_logits = mlp(test_embeddings)
+        mlp_probability = torch.softmax(test_logits, dim=1)
+        mlp_prediction = torch.argmax(test_logits, dim=1).numpy()
+
+    mlp_metrics = _classification_metrics(
+        y[test_index], mlp_prediction, labels
+    )
+
+    models_dir = ROOT / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    joblib.dump(tfidf_pipeline, models_dir / "ticket_tfidf_v1.pkl")
+    torch.save(mlp.state_dict(), models_dir / "ticket_mlp_v1.pt")
+    metadata = {
+        "labels": labels,
+        "embedding_model": "all-MiniLM-L6-v2",
+        "embedding_columns": int(embeddings.shape[1]),
+        "hidden_dim": 128,
+        "learning_rate": 0.001,
+        "epochs": 150,
+        "weight_decay": 0.0001,
+        "dropout": 0.2,
+    }
+    (models_dir / "ticket_mlp_v1.json").write_text(
+        json.dumps(metadata, indent=2),
+        encoding="utf-8",
+    )
+
+    tfidf_errors = []
+    mlp_errors = []
+    test_tickets = tickets.iloc[test_index].reset_index(drop=True)
+    for row_position in range(len(test_index)):
+        true_label = labels[int(y[test_index[row_position]])]
+        tfidf_label = labels[int(tfidf_prediction[row_position])]
+        mlp_label = labels[int(mlp_prediction[row_position])]
+        row = test_tickets.iloc[row_position]
+        if tfidf_label != true_label:
+            tfidf_errors.append({
+                "ticket_id": row["ticket_id"],
+                "ticket_text": row["ticket_text"],
+                "true": true_label,
+                "predicted": tfidf_label,
+            })
+        if mlp_label != true_label:
+            mlp_errors.append({
+                "ticket_id": row["ticket_id"],
+                "ticket_text": row["ticket_text"],
+                "true": true_label,
+                "predicted": mlp_label,
+            })
+
+    if tfidf_metrics["macro_f1"] >= mlp_metrics["macro_f1"]:
+        chosen = "TF-IDF + logistic regression"
+    else:
+        chosen = "Sentence embeddings + PyTorch MLP"
+    (models_dir / "ticket_classifier_choice.json").write_text(
+        json.dumps({
+            "classifier": chosen,
+            "tfidf_macro_f1": tfidf_metrics["macro_f1"],
+            "mlp_macro_f1": mlp_metrics["macro_f1"],
+        }, indent=2),
+        encoding="utf-8",
+    )
+
+    report_path = Path(report_path)
+    existing = report_path.read_text(encoding="utf-8")
+    if "## TF-IDF + Logistic Regression" in existing:
+        existing = existing.split("## TF-IDF + Logistic Regression", 1)[0].rstrip()
+
+    per_class_table = "\n".join(
+        f"| `{label}` | "
+        f"{tfidf_metrics['per_class'][label]['precision']:.6f} / "
+        f"{mlp_metrics['per_class'][label]['precision']:.6f} | "
+        f"{tfidf_metrics['per_class'][label]['recall']:.6f} / "
+        f"{mlp_metrics['per_class'][label]['recall']:.6f} | "
+        f"{tfidf_metrics['per_class'][label]['f1']:.6f} / "
+        f"{mlp_metrics['per_class'][label]['f1']:.6f} |"
+        for label in labels
+    )
+    comparison_table = "\n".join(
+        f"| `{label}` | "
+        f"{tfidf_metrics['per_class'][label]['f1']:.6f} | "
+        f"{mlp_metrics['per_class'][label]['f1']:.6f} |"
+        for label in labels
+    )
+
+    def confusion_table(matrix: list[list[int]], title: str) -> str:
+        header = "| True \\ Predicted | " + " | ".join(f"`{label}`" for label in labels) + " |"
+        separator = "| --- | " + " | ".join("---:" for _ in labels) + " |"
+        rows = [
+            f"| `{labels[row_index]}` | " + " | ".join(str(value) for value in row) + " |"
+            for row_index, row in enumerate(matrix)
+        ]
+        return f"### {title}\n\n" + "\n".join([header, separator, *rows])
+
+    loss_table = "\n".join(
+        f"| {epoch} | {loss:.6f} |"
+        for epoch, loss in loss_history
+    )
+
+    better_errors = tfidf_errors if chosen.startswith("TF-IDF") else mlp_errors
+    other_errors = mlp_errors if chosen.startswith("TF-IDF") else tfidf_errors
+    better_made_by = (
+        "TF-IDF + logistic regression"
+        if chosen.startswith("TF-IDF")
+        else "Sentence embeddings + PyTorch MLP"
+    )
+    other_made_by = (
+        "Sentence embeddings + PyTorch MLP"
+        if chosen.startswith("TF-IDF")
+        else "TF-IDF + logistic regression"
+    )
+    selected_errors = []
+    seen = set()
+    for error, made_by in (
+        [(error, better_made_by) for error in better_errors]
+        + [(error, other_made_by) for error in other_errors]
+    ):
+        if error["ticket_id"] not in seen:
+            seen.add(error["ticket_id"])
+            selected_errors.append((error, made_by))
+        if len(selected_errors) == 5:
+            break
+    error_rows = []
+    for error, made_by in selected_errors:
+        text = str(error["ticket_text"]).lower()
+        if " refund " in f" {text} " or " refund" in text:
+            cause = "Ambiguous or overlapping refund vocabulary"
+        elif "late" in text or "delayed" in text or "waiting" in text:
+            cause = "Distracting secondary complaint or delivery-vocabulary overlap"
+        elif "debit" in text or "payment" in text or "charged" in text:
+            cause = "Payment and refund-status vocabulary overlap"
+        elif "missing" in text or "wrong" in text or "paneer" in text:
+            cause = "Second complaint or item-vocabulary ambiguity"
+        else:
+            cause = "Vocabulary overlap or short/ambiguous wording"
+        error_rows.append(
+            f"| `{error['ticket_id']}` | {error['ticket_text']} | "
+            f"`{error['true']}` | `{error['predicted']}` | {made_by} | {cause} |"
+        )
+
+    if len(selected_errors) < 5:
+        error_note = (
+            f"Only {len(selected_errors)} distinct test tickets were available "
+            "from the combined error lists."
+        )
+    else:
+        error_note = "Five distinct misclassified test tickets are listed."
+
+    report_extension = f"""
+
+## TF-IDF + Logistic Regression
+
+The 80/20 split uses `random_state=42` and stratification on `category`.
+TF-IDF and logistic regression are fitted on the training tickets only.
+
+### TF-IDF Per-Class Metrics
+
+| Category | Precision | Recall | F1 |
+| --- | ---: | ---: | ---: |
+{chr(10).join(
+    f"| `{label}` | {tfidf_metrics['per_class'][label]['precision']:.6f} | "
+    f"{tfidf_metrics['per_class'][label]['recall']:.6f} | "
+    f"{tfidf_metrics['per_class'][label]['f1']:.6f} |"
+    for label in labels
+)}
+
+Macro-F1: `{tfidf_metrics['macro_f1']:.6f}`
+
+{confusion_table(tfidf_metrics["confusion_matrix"], "TF-IDF 6 x 6 Confusion Matrix")}
+
+Saved pipeline: `models/ticket_tfidf_v1.pkl`
+
+## Sentence Embeddings + PyTorch MLP
+
+The lightly cleaned, unstemmed tickets were encoded with `all-MiniLM-L6-v2`.
+The embedding matrix was asserted to have 384 columns.
+
+Architecture: `384 -> 128 -> 6` with ReLU, dropout `0.2`, raw-logit
+`nn.CrossEntropyLoss`, Adam learning rate `0.001`, weight decay `0.0001`,
+and `150` epochs. Dropout and weight decay reduce overfitting by regularizing
+the hidden representation and discouraging large weights.
+
+### Training Loss
+
+| Epoch | Training loss |
+| ---: | ---: |
+{loss_table}
+
+### MLP Per-Class Metrics
+
+| Category | Precision | Recall | F1 |
+| --- | ---: | ---: | ---: |
+{chr(10).join(
+    f"| `{label}` | {mlp_metrics['per_class'][label]['precision']:.6f} | "
+    f"{mlp_metrics['per_class'][label]['recall']:.6f} | "
+    f"{mlp_metrics['per_class'][label]['f1']:.6f} |"
+    for label in labels
+)}
+
+Macro-F1: `{mlp_metrics['macro_f1']:.6f}`
+
+{confusion_table(mlp_metrics["confusion_matrix"], "MLP 6 x 6 Confusion Matrix")}
+
+Saved weights: `models/ticket_mlp_v1.pt`
+
+## Classifier Comparison
+
+| Category | TF-IDF F1 | MLP F1 |
+| --- | ---: | ---: |
+{comparison_table}
+
+| Classifier | Macro-F1 |
+| --- | ---: |
+| TF-IDF + logistic regression | `{tfidf_metrics['macro_f1']:.6f}` |
+| Sentence embeddings + PyTorch MLP | `{mlp_metrics['macro_f1']:.6f}` |
+
+Chosen for routing: `{chosen}`. It has the higher test macro-F1
+(`{max(tfidf_metrics['macro_f1'], mlp_metrics['macro_f1']):.6f}`) and therefore
+is selected for the Part E tool and Part F `/triage` route.
+
+## Misclassified Test Tickets
+
+{error_note}
+
+| Ticket ID | Ticket text | True | Predicted | Made by | Likely cause |
+| --- | --- | --- | --- | --- | --- |
+{chr(10).join(error_rows)}
+"""
+    (report_path).write_text(existing + report_extension, encoding="utf-8")
+
+    return {
+        "labels": labels,
+        "tfidf": tfidf_metrics,
+        "mlp": mlp_metrics,
+        "chosen": chosen,
+        "tfidf_errors": tfidf_errors,
+        "mlp_errors": mlp_errors,
+        "loss_history": loss_history,
+    }
 
 
 def build_text_report(
@@ -244,5 +632,41 @@ Arithmetic:
     return examples
 
 
+def classify_ticket(text: str) -> tuple[str, float]:
+    """Route a ticket using the classifier with the better test macro-F1."""
+    choice_path = ROOT / "models" / "ticket_classifier_choice.json"
+    if not choice_path.exists():
+        train_ticket_classifiers()
+    choice = json.loads(choice_path.read_text(encoding="utf-8"))
+
+    if choice["classifier"].startswith("TF-IDF"):
+        pipeline = joblib.load(ROOT / "models" / "ticket_tfidf_v1.pkl")
+        probabilities = pipeline.predict_proba([preprocess(text)])[0]
+        index = int(np.argmax(probabilities))
+        return str(pipeline.classes_[index]), float(probabilities[index])
+
+    metadata = json.loads(
+        (ROOT / "models" / "ticket_mlp_v1.json").read_text(encoding="utf-8")
+    )
+    embedding = encode_tickets([lightly_clean_text(text)])
+    mlp = TicketMLP(
+        input_dim=int(metadata["embedding_columns"]),
+        hidden_dim=int(metadata["hidden_dim"]),
+        output_dim=len(metadata["labels"]),
+    )
+    mlp.load_state_dict(torch.load(
+        ROOT / "models" / "ticket_mlp_v1.pt",
+        map_location="cpu",
+        weights_only=True,
+    ))
+    mlp.eval()
+    with torch.no_grad():
+        logits = mlp(torch.tensor(embedding, dtype=torch.float32))
+        probabilities = torch.softmax(logits, dim=1)[0].numpy()
+    index = int(np.argmax(probabilities))
+    return str(metadata["labels"][index]), float(probabilities[index])
+
+
 if __name__ == "__main__":
     build_text_report()
+    train_ticket_classifiers()

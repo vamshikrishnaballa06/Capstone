@@ -23,6 +23,7 @@ python src/build_part_a.py
 python src/segments.py
 python src/train.py
 python src/text.py
+python src/text.py
 python -m pytest -q
 ```
 
