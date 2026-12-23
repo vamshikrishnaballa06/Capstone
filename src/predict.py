@@ -111,9 +111,11 @@ def predict_one(order_dict: Dict, version: str = "v2", model=None) -> float:
 
 def predict_batch(input_csv: str | Path, output_csv: str | Path, version: str = "v2") -> pd.DataFrame:
     """Score every row in input_csv and write a refund-risk output CSV."""
-    input_path = Path(input_csv)
     output_path = Path(output_csv)
-    frame = pd.read_csv(input_path)
+    if isinstance(input_csv, pd.DataFrame):
+        frame = input_csv.copy()
+    else:
+        frame = pd.read_csv(input_csv)
     model = load_model(version)
     probabilities = [
         predict_one(row.to_dict(), version=version, model=model)
