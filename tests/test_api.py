@@ -1,0 +1,56 @@
+from pydantic import ValidationError
+
+from app import app, PredictRiskRequest, TriageRequest, AskRequest
+
+
+def test_required_routes_exist():
+    paths = {route.path for route in app.routes}
+    assert "/health" in paths
+    assert "/predict-risk" in paths
+    assert "/triage" in paths
+    assert "/ask" in paths
+
+
+def test_predict_request_schema_rejects_unknown_fields():
+    payload = {
+        "order_id": "ORD000266",
+        "customer_id": "C0861",
+        "order_date": "08-05-2026",
+        "order_hour": 22,
+        "city": "Bengaluru",
+        "city_tier": "Metro",
+        "cuisine_category": "North Indian",
+        "membership_level": "Gold",
+        "payment_mode": "UPI",
+        "weather": "Clear",
+        "items_count": 2,
+        "order_value_inr": 406,
+        "delivery_distance_km": 2.5,
+        "promised_eta_min": 30,
+        "actual_delivery_min": 134,
+        "restaurant_rating": 3.7,
+        "customer_age": 35,
+        "customer_tenure_days": 899,
+        "orders_last_90d": 15,
+        "avg_order_value_inr": 338,
+        "unknown": "bad",
+    }
+    try:
+        PredictRiskRequest.model_validate(payload)
+        assert False, "unknown field should be rejected"
+    except ValidationError:
+        pass
+
+
+def test_blank_triage_and_ask_are_rejected():
+    try:
+        TriageRequest.model_validate({"ticket_text": "   "})
+        assert False, "blank triage text should be rejected"
+    except ValidationError:
+        pass
+
+    try:
+        AskRequest.model_validate({"message": "   ", "session_id": "s1"})
+        assert False, "blank ask message should be rejected"
+    except ValidationError:
+        pass

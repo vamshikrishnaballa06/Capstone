@@ -25,6 +25,7 @@ python src/train.py
 python src/text.py
 python src/text.py
 python -m pytest -q
+python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
 The raw generator uses seed `2604`. The raw files are immutable generator outputs. `build_part_a.py` writes cleaned and derived tables under `data/processed/` and refreshes the Part A Markdown reports.
