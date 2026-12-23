@@ -2,7 +2,7 @@
 
 ## Overview
 
-This repository currently contains Part A of the synthetic Swiggy Care Copilot project: reproducible synthetic inputs, data audit, cleaning, exploratory findings, and reusable order features. All data is synthetic; no real customer data is used.
+This repository currently contains Parts A and B of the synthetic Swiggy Care Copilot project: reproducible synthetic inputs, data audit, cleaning, feature engineering, customer segmentation, refund-risk tuning, and model versioning. All data is synthetic; no real customer data is used.
 
 ## Setup
 
@@ -21,6 +21,7 @@ Run commands from the repository root:
 python src/generate_data.py
 python src/build_part_a.py
 python src/segments.py
+python src/train.py
 python -m pytest -q
 ```
 
@@ -33,7 +34,11 @@ The raw generator uses seed `2604`. The raw files are immutable generator output
 - `src/data.py`, `src/features.py`: reusable Part A data functions
 - `src/generate_data.py`: fixed-seed synthetic generator
 - `src/build_part_a.py`: reproducible processed-data and report builder
+- `src/segments.py`: customer segmentation and segment artifacts
+- `src/train.py`: refund-risk tuning, interpretation, fairness, and versioning
+- `src/predict.py`: versioned single-row and batch prediction APIs
 - `docs/data_audit.md`, `docs/eda_findings.md`: Part A reports
+- `docs/modelling_report.md`: Part B segmentation and modelling findings
 - `tests/test_part_a.py`: Part A contract tests
 
 ## Versions used

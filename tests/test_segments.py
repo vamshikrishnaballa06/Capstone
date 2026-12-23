@@ -6,6 +6,7 @@ from sklearn.model_selection import train_test_split
 
 from src.segments import build_customer_table, build_segments
 from src.train import prepare_modelling_data
+from src.predict import load_model, predict_one, predict_batch
 
 
 def test_customer_table_has_one_row_per_customer():
@@ -51,7 +52,7 @@ def test_saved_segmenter_and_profile(tmp_path):
 
 
 def test_modelling_split_and_segment_encoding():
-    X, y = prepare_modelling_data()
+    X, y, city_tier = prepare_modelling_data()
     X_train, X_test, y_train, y_test = train_test_split(
         X,
         y,
@@ -67,3 +68,21 @@ def test_modelling_split_and_segment_encoding():
     assert "order_id" not in X.columns
     assert "customer_id" not in X.columns
     assert "refund_requested" not in X.columns
+
+
+def test_predict_one_and_batch(tmp_path):
+    cleaned = pd.read_csv("data/processed/orders_clean.csv").iloc[0].to_dict()
+    cleaned.pop("refund_requested")
+
+    probability = predict_one(cleaned, version="v1")
+    assert 0.0 <= probability <= 1.0
+    probability = predict_one(cleaned, version="v2")
+    assert 0.0 <= probability <= 1.0
+
+    input_path = tmp_path / "orders.csv"
+    output_path = tmp_path / "predictions.csv"
+    pd.DataFrame([cleaned]).to_csv(input_path, index=False)
+    result = predict_batch(input_path, output_path, version="v2")
+    assert len(result) == 1
+    assert "refund_probability" in result.columns
+    assert output_path.exists()

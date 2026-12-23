@@ -10,48 +10,181 @@
     "0": 715,
     "1": 85
   },
-  "majority_baseline_accuracy": 0.89375,
-  "logistic_confusion_matrix": [
-    [
-      537,
-      178
-    ],
-    [
-      29,
-      56
-    ]
-  ],
-  "models": {
+  "untuned_results": {
     "Logistic regression": {
-      "test_precision": 0.23931623931623933,
-      "test_recall": 0.6588235294117647,
-      "test_f1": 0.3510971786833856,
+      "cv_mean": 0.7635051368897069,
+      "cv_std": 0.021251935354901285,
       "test_roc_auc": 0.7935664335664335,
-      "training_roc_auc": 0.7892076821398024,
-      "cv_roc_auc_mean": 0.7635051368897069,
-      "cv_roc_auc_std": 0.021251935354901285,
-      "gap": 0.02570254525009552
+      "test_f1": 0.3510971786833856
     },
     "Random forest": {
-      "test_precision": 1.0,
-      "test_recall": 0.2,
-      "test_f1": 0.3333333333333333,
+      "cv_mean": 0.7445530919475652,
+      "cv_std": 0.022972306608194697,
       "test_roc_auc": 0.7540353763883175,
-      "training_roc_auc": 1.0,
-      "cv_roc_auc_mean": 0.7445530919475652,
-      "cv_roc_auc_std": 0.022972306608194697,
-      "gap": 0.25544690805243475
+      "test_f1": 0.3333333333333333
     },
     "XGBoost": {
-      "test_precision": 0.8636363636363636,
-      "test_recall": 0.2235294117647059,
-      "test_f1": 0.35514018691588783,
+      "cv_mean": 0.7330663163381932,
+      "cv_std": 0.010313381636852356,
       "test_roc_auc": 0.7318140682846566,
-      "training_roc_auc": 0.999528357866909,
-      "cv_roc_auc_mean": 0.7330663163381932,
-      "cv_roc_auc_std": 0.010313381636852356,
-      "gap": 0.2664620415287158
+      "test_f1": 0.35514018691588783
     }
   },
-  "random_forest_oob_score": 1.0
+  "best_untuned": "Logistic regression",
+  "rf_tuning": {
+    "best_params": {
+      "max_depth": 8,
+      "n_estimators": 400
+    },
+    "cv_roc_auc": 0.7609950731981673
+  },
+  "xgb_tuning": {
+    "best_params": {
+      "colsample_bytree": 0.8703100983459974,
+      "learning_rate": 0.025636392642000544,
+      "max_depth": 4,
+      "min_child_weight": 2,
+      "n_estimators": 243,
+      "subsample": 0.9818496824692566
+    },
+    "cv_roc_auc": 0.7569495467736764
+  },
+  "champion": "Random forest",
+  "champion_cv_roc_auc": 0.7609950731981673,
+  "risk_threshold": 0.4,
+  "threshold_table": [
+    {
+      "threshold": 0.2,
+      "tn": 322,
+      "fp": 393,
+      "fn": 8,
+      "tp": 77,
+      "precision": 0.16382978723404254,
+      "recall": 0.9058823529411765,
+      "f1": 0.2774774774774775,
+      "cost_inr": 6855
+    },
+    {
+      "threshold": 0.3,
+      "tn": 467,
+      "fp": 248,
+      "fn": 24,
+      "tp": 61,
+      "precision": 0.19741100323624594,
+      "recall": 0.7176470588235294,
+      "f1": 0.3096446700507614,
+      "cost_inr": 6600
+    },
+    {
+      "threshold": 0.4,
+      "tn": 593,
+      "fp": 122,
+      "fn": 37,
+      "tp": 48,
+      "precision": 0.2823529411764706,
+      "recall": 0.5647058823529412,
+      "f1": 0.3764705882352941,
+      "cost_inr": 6270
+    },
+    {
+      "threshold": 0.5,
+      "tn": 654,
+      "fp": 61,
+      "fn": 50,
+      "tp": 35,
+      "precision": 0.3645833333333333,
+      "recall": 0.4117647058823529,
+      "f1": 0.3867403314917127,
+      "cost_inr": 6915
+    }
+  ],
+  "l1_removed": [
+    "delivery_distance_km",
+    "promised_eta_min",
+    "order_dayofweek",
+    "value_per_item",
+    "membership_level_code",
+    "cuisine_category_North Indian",
+    "payment_mode_Cash on Delivery",
+    "payment_mode_Wallet",
+    "segment_1"
+  ],
+  "l1_zero_count": 9,
+  "l2_zero_count": 0,
+  "random_forest_oob_score": 1.0,
+  "impurity_importance": {
+    "delay_ratio": 0.11818563362953363,
+    "delay_min": 0.11343820436186311,
+    "actual_delivery_min": 0.09080671166864404,
+    "restaurant_rating": 0.06330913614484156,
+    "value_per_item": 0.056530243974418005,
+    "customer_tenure_days": 0.05122186761325537,
+    "order_value_inr": 0.050543346539637934,
+    "avg_order_value_inr": 0.05044496015967456,
+    "delivery_distance_km": 0.04951170996029123,
+    "promised_eta_min": 0.04718724259810201
+  },
+  "permutation_importance": {
+    "delay_ratio": {
+      "mean": 0.044505141916906577,
+      "std": 0.017733355604023074
+    },
+    "delay_min": {
+      "mean": 0.03507280954339773,
+      "std": 0.017239317717389083
+    },
+    "actual_delivery_min": {
+      "mean": 0.009201151789387041,
+      "std": 0.005874207913773401
+    },
+    "restaurant_rating": {
+      "mean": 0.030263266145619007,
+      "std": 0.010471895744701868
+    },
+    "value_per_item": {
+      "mean": -0.005614973262032119,
+      "std": 0.007314783583569814
+    },
+    "customer_tenure_days": {
+      "mean": -0.0011674208144796805,
+      "std": 0.0024162195622335044
+    },
+    "order_value_inr": {
+      "mean": -9.378856437683992e-05,
+      "std": 0.005778481530715754
+    },
+    "avg_order_value_inr": {
+      "mean": 0.0037885643767996413,
+      "std": 0.005497675922464133
+    },
+    "delivery_distance_km": {
+      "mean": 0.0008153023447140528,
+      "std": 0.00320090101365521
+    },
+    "promised_eta_min": {
+      "mean": -0.003965446318387522,
+      "std": 0.003926137070641024
+    }
+  },
+  "fairness": {
+    "Metro": {
+      "sample_size": 634,
+      "positive_count": 67,
+      "risky_share": 0.19085173501577288,
+      "recall": 0.5074626865671642,
+      "precision": 0.2809917355371901
+    },
+    "Tier-2": {
+      "sample_size": 166,
+      "positive_count": 18,
+      "risky_share": 0.29518072289156627,
+      "recall": 0.7777777777777778,
+      "precision": 0.2857142857142857
+    }
+  },
+  "fairness_gaps": {
+    "risky_share": 0.1043289878757934,
+    "recall": 0.2703150912106136,
+    "precision": 0.004722550177095608
+  }
 }
