@@ -20,6 +20,7 @@ Run commands from the repository root:
 ```bash
 python src/generate_data.py
 python src/build_part_a.py
+python src/segments.py
 python -m pytest -q
 ```
 
