@@ -2,8 +2,10 @@ from pathlib import Path
 
 import joblib
 import pandas as pd
+from sklearn.model_selection import train_test_split
 
 from src.segments import build_customer_table, build_segments
+from src.train import prepare_modelling_data
 
 
 def test_customer_table_has_one_row_per_customer():
@@ -46,3 +48,22 @@ def test_saved_segmenter_and_profile(tmp_path):
         "Loyal Established",
         "High-Value Frequent",
     }
+
+
+def test_modelling_split_and_segment_encoding():
+    X, y = prepare_modelling_data()
+    X_train, X_test, y_train, y_test = train_test_split(
+        X,
+        y,
+        test_size=0.20,
+        random_state=42,
+        stratify=y,
+    )
+    assert len(X_train) == 3200
+    assert len(X_test) == 800
+    assert y_train.value_counts().to_dict() == {0: 2858, 1: 342}
+    assert y_test.value_counts().to_dict() == {0: 715, 1: 85}
+    assert {"segment_0", "segment_1", "segment_2"}.issubset(X.columns)
+    assert "order_id" not in X.columns
+    assert "customer_id" not in X.columns
+    assert "refund_requested" not in X.columns
