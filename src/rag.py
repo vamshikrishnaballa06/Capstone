@@ -418,6 +418,7 @@ section, exactly as specified for fixed chunks.
 `MIN_SCORE` is `0.27`. It is below the lowest observed correct in-scope top-1
 semantic score (`0.276281`) from the 12 labelled questions, giving a small evidence
 margin while remaining above clearly unrelated low-confidence results.
+Under this threshold, `0` of the 12 in-scope questions are wrongly refused.
 
 ## Hallucination Check
 
